@@ -5,6 +5,7 @@ A production-oriented **portfolio demo** for serving an ML model as a validated 
 ## Current capability
 
 - Reproducible scikit-learn training pipeline using synthetic data and a fixed random seed
+- Leakage-resistant stratified 80/20 training/holdout split with ROC-AUC and Brier evaluation against a constant-probability baseline
 - FastAPI batch prediction endpoint with strict input validation and a 100-reading limit
 - Model version in every response, liveness and readiness endpoints
 - Automated tests for schema rejection, batch limits, prediction ordering and training reproducibility
@@ -31,10 +32,20 @@ curl -X POST http://127.0.0.1:8000/v1/predict \
   -d '{"readings":[{"temperature_c":90,"vibration_mm_s":12,"pressure_bar":5}]}'
 ```
 
+## Offline model evaluation
+
+```bash
+python -m training
+```
+
+This prints a JSON report containing feature order, model version, seed, train/holdout sample counts, class prevalence, ROC-AUC (higher is better) and Brier score (lower is better). For comparison it evaluates a constant predictor using only the training-set failure prevalence. The 1,200 training rows and 300 holdout rows are disjoint; the scaler and classifier are fitted only on training rows. The API uses this same training procedure.
+
+The dataset is simulated, so these scores demonstrate the evaluation pipeline, not real-world predictive validity. Do not use this model or its metrics for operational safety decisions.
+
 ## Roadmap
 
-1. Versioned model artifacts, evaluation metrics and holdout data
-2. Repeatable training CLI, Docker image and automated CI
+1. Versioned model artifacts and manifest with serving parity tests
+2. Artifact-producing training CLI, Docker image and automated CI
 3. Request-level metrics and drift detection
 4. Load testing, monitoring and deployment documentation
 

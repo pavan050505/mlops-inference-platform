@@ -5,13 +5,7 @@ from typing import Annotated
 import numpy as np
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-
-FEATURES = ("temperature_c", "vibration_mm_s", "pressure_bar")
-MODEL_VERSION = "equipment-risk-synthetic-v1"
-SEED = 42
+from training import FEATURES, MODEL_VERSION, train_demo_model
 
 
 class SensorReading(BaseModel):
@@ -39,24 +33,6 @@ class PredictionResponse(BaseModel):
     predictions: list[Prediction]
 
 
-def train_demo_model() -> Pipeline:
-    """Train deterministically on simulated readings, not actual industry data."""
-    rng = np.random.default_rng(SEED)
-    x = np.column_stack([
-        rng.uniform(20, 115, 1500),
-        rng.uniform(0, 22, 1500),
-        rng.uniform(2, 12, 1500),
-    ])
-    logit = (x[:, 0] - 65) / 12 + (x[:, 1] - 8) / 3 + (5 - x[:, 2]) / 2
-    p = 1 / (1 + np.exp(-logit))
-    y = rng.binomial(1, p)
-    model = Pipeline([
-        ("scale", StandardScaler()),
-        ("classifier", LogisticRegression(random_state=SEED, max_iter=500)),
-    ])
-    return model.fit(x, y)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.model = train_demo_model()
@@ -66,7 +42,7 @@ async def lifespan(app: FastAPI):
         app.state.model = None
 
 
-app = FastAPI(title="MLOps Inference Platform", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="MLOps Inference Platform", version="0.2.0", lifespan=lifespan)
 
 
 @app.get("/health")
