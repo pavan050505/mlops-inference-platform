@@ -42,10 +42,16 @@ This prints a JSON report containing feature order, model version, seed, train/h
 
 The dataset is simulated, so these scores demonstrate the evaluation pipeline, not real-world predictive validity. Do not use this model or its metrics for operational safety decisions.
 
+## Versioned numeric model artifact
+
+Run `python -m model_artifact model.json` to export a JSON-only model artifact. The export includes versioned feature order, scale and classifier parameters, and synthetic holdout evaluation metadata. It refuses to overwrite an existing file.
+
+Use `load_artifact(json.loads(...))` from `model_artifact.py` to validate metadata and reconstruct numeric inference without deserializing executable pickle objects. A parity test compares the reconstructed probabilities to the original scikit-learn classifier on all 300 holdout rows. This is an offline demonstration; the HTTP API still trains the demo model at startup until artifact serving is introduced. Only load trusted locally generated artifacts; schema validation does not establish provenance.
+
 ## Roadmap
 
-1. Versioned model artifacts and manifest with serving parity tests
-2. Artifact-producing training CLI, Docker image and automated CI
+1. Load approved versioned model artifacts into the serving API
+2. Docker image and automated CI
 3. Request-level metrics and drift detection
 4. Load testing, monitoring and deployment documentation
 
