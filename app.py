@@ -1,10 +1,13 @@
 """A reproducible, synthetic equipment-failure inference demo."""
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 import numpy as np
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from model_artifact import load_artifact_file
 from training import FEATURES, MODEL_VERSION, train_demo_model
 
 
@@ -35,14 +38,27 @@ class PredictionResponse(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.model = train_demo_model()
+    app.state.model = None
+    app.state.model_source = None
+    artifact_path = os.environ.get("MODEL_ARTIFACT_PATH")
+    if artifact_path is None:
+        model = train_demo_model()
+        source = "synthetic_demo"
+    else:
+        # Operator-controlled local path only. Never fall back to training
+        # when an explicitly configured artifact is missing or invalid.
+        model = load_artifact_file(Path(artifact_path))
+        source = "artifact"
+    app.state.model = model
+    app.state.model_source = source
     try:
         yield
     finally:
         app.state.model = None
+        app.state.model_source = None
 
 
-app = FastAPI(title="MLOps Inference Platform", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="MLOps Inference Platform", version="0.3.0", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -54,7 +70,11 @@ def health() -> dict[str, str]:
 def ready() -> dict[str, str]:
     if getattr(app.state, "model", None) is None:
         raise HTTPException(status_code=503, detail="Model unavailable")
-    return {"status": "ready", "model_version": MODEL_VERSION}
+    return {
+        "status": "ready",
+        "model_version": MODEL_VERSION,
+        "model_source": app.state.model_source,
+    }
 
 
 @app.post("/v1/predict", response_model=PredictionResponse)

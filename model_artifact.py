@@ -7,12 +7,14 @@ import argparse
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from itertools import product
 
 import numpy as np
 
 from training import FEATURES, MODEL_VERSION, evaluate_model, train_demo_model
 
 SCHEMA_VERSION = 1
+MAX_ARTIFACT_BYTES = 64 * 1024
 
 
 def export_artifact() -> dict:
@@ -84,6 +86,30 @@ def load_artifact(payload: dict) -> NumericModel:
     if type(intercept) not in (float, int) or not np.isfinite(intercept) or (scale <= 0).any():
         raise ValueError("Invalid intercept or scale")
     return NumericModel(mean, scale, coefficients, float(intercept))
+
+def load_artifact_file(path: Path) -> NumericModel:
+    """Read and validate a bounded, trusted local JSON artifact.
+
+    The path is configured by the service operator, never supplied by an API
+    request. Schema checks do not establish the authenticity of the artifact.
+    """
+    try:
+        if not path.is_file():
+            raise ValueError("Expected a regular model artifact file")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_ARTIFACT_BYTES + 1)
+        if len(raw) > MAX_ARTIFACT_BYTES:
+            raise ValueError("Model artifact exceeds the size limit")
+        model = load_artifact(json.loads(raw.decode("utf-8")))
+        # Extreme but finite parameters can overflow intermediate arithmetic.
+        corners = np.asarray(list(product((-40., 200.), (0., 100.), (0., 100.))))
+        with np.errstate(over="raise", divide="raise", invalid="raise", under="ignore"):
+            probs = model.predict_proba(corners)
+        if not np.isfinite(probs).all():
+            raise ValueError("Non-finite predictions on sensor boundary")
+        return model
+    except (OSError, ValueError, OverflowError, FloatingPointError, RecursionError) as exc:
+        raise RuntimeError("Configured model artifact could not be loaded") from exc
 
 
 def main() -> None:
