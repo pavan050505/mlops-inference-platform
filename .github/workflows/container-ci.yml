@@ -1,0 +1,89 @@
+# AI-assisted engineering contribution: test deployment through HTTP.
+name: Container CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Container runtime smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build runtime image
+        run: docker build -t mlops-inference:ci .
+      - name: Verify non-root demo and artifact serving
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=mlops-inference:ci
+          workdir="$(mktemp -d)"
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              for name in mlops-demo mlops-artifact mlops-invalid; do
+                docker logs "$name" 2>/dev/null || true
+              done
+            fi
+            docker rm -f mlops-demo mlops-artifact mlops-invalid 2>/dev/null || true
+            rm -rf "$workdir"
+          }
+          trap cleanup EXIT
+          security=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges)
+          wait_healthy() {
+            for _ in $(seq 1 60); do
+              status="$(docker inspect --format '{{.State.Health.Status}}' "$1")"
+              if [ "$status" = healthy ]; then return 0; fi
+              if [ "$status" = unhealthy ]; then return 1; fi
+              sleep 1
+            done
+            return 1
+          }
+
+          docker run -d --name mlops-demo "${security[@]}" \
+            -p 127.0.0.1:8000:8000 "$image"
+          python3 smoke_inference.py --expect-source synthetic_demo --timeout 60
+          docker exec mlops-demo python -c 'import os; assert os.getuid() == 10001'
+          wait_healthy mlops-demo
+          docker rm -f mlops-demo
+
+          # Generate a fresh trusted fixture with precisely the runtime dependencies.
+          docker run --rm "${security[@]}" --entrypoint python "$image" \
+            -c 'import json; from model_artifact import export_artifact; print(json.dumps(export_artifact(), allow_nan=False))' \
+            > "$workdir/model.json"
+          chmod 644 "$workdir/model.json"
+          docker run -d --name mlops-artifact "${security[@]}" \
+            --mount "type=bind,source=$workdir/model.json,target=/app/model.json,readonly" \
+            -e MODEL_ARTIFACT_PATH=/app/model.json \
+            -p 127.0.0.1:8000:8000 "$image"
+          python3 smoke_inference.py --expect-source artifact --timeout 60
+          docker exec mlops-artifact python -c 'import os; assert os.getuid() == 10001'
+          wait_healthy mlops-artifact
+          docker rm -f mlops-artifact
+
+          # An explicitly configured missing artifact must abort, not train silently.
+          rc=0
+          timeout 45s docker run --name mlops-invalid "${security[@]}" \
+            -e MODEL_ARTIFACT_PATH=/app/missing.json "$image" \
+            > "$workdir/invalid.log" 2>&1 || rc=$?
+          if [ "$rc" -ne 3 ]; then
+            cat "$workdir/invalid.log"
+            echo "Expected Uvicorn startup failure (3), got $rc"
+            exit 1
+          fi
+          grep -F 'Configured model artifact could not be loaded' "$workdir/invalid.log"
