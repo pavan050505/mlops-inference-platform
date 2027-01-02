@@ -1,0 +1,8 @@
+# Allowlist the runtime context: no local artifacts, credentials, tests or VCS.
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!app.py
+!training.py
+!model_artifact.py

@@ -62,10 +62,51 @@ For PowerShell, set `$env:MODEL_ARTIFACT_PATH = 'model.json'` before running Uvi
 
 `GET /ready` reports the model version and `model_source` (`artifact` or `synthetic_demo`). The existing batch prediction contract is unchanged. Integration tests verify that artifact-backed API probabilities match demo-mode probabilities and that configured artifacts do not trigger training.
 
+## Run in a container
+
+With Docker installed, build the local image:
+
+```bash
+docker build -t mlops-inference:local .
+```
+
+Run the synthetic demo with a non-root user, a read-only root filesystem and a local-only host port:
+
+```bash
+docker run --rm --name mlops-demo \
+  --read-only --tmpfs /tmp --cap-drop ALL \
+  --security-opt no-new-privileges \
+  -p 127.0.0.1:8000:8000 mlops-inference:local
+```
+
+In a second terminal, verify readiness, liveness, batch prediction, and invalid-input rejection through HTTP:
+
+```bash
+python smoke_inference.py --expect-source synthetic_demo
+```
+
+For artifact mode, first generate a trusted artifact using the offline CLI in your local Python environment. Stop the demo before reusing port 8000. The mounted file must be readable by container UID 10001; mount only the specific artifact read-only:
+
+```bash
+python -m model_artifact model.json
+docker run --rm --name mlops-artifact \
+  --read-only --tmpfs /tmp --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --mount type=bind,source="$(pwd)/model.json",target=/app/model.json,readonly \
+  -e MODEL_ARTIFACT_PATH=/app/model.json \
+  -p 127.0.0.1:8000:8000 mlops-inference:local
+```
+
+```bash
+python smoke_inference.py --expect-source artifact
+```
+
+The Dockerfile includes a readiness health check and explicitly copies only runtime source. The build-context allowlist excludes local artifacts, secrets, tests and Git metadata. The base image uses a maintained Python 3.12 tag, not an immutable digest; direct dependencies are pinned but transitive dependency resolution is not fully locked. A real deployment would use verified image digests, a locked dependency set, vulnerability scanning, authenticated ingress, TLS and resource limits.
+
 ## Roadmap
 
 1. ✅ Load approved versioned model artifacts into the serving API
-2. Docker image and automated CI
+2. ✅ Container definition and automated Python CI (container runtime verification pending)
 3. Request-level metrics and drift detection
 4. Load testing, monitoring and deployment documentation
 
